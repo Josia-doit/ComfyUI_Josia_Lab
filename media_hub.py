@@ -248,10 +248,16 @@ class JosiaMediaHub:
         if not isinstance(data, dict):
             data = {}
 
-        bundle = [dict(counts)]
+        meta = dict(counts)
+        # 每路「配置是否有效」= 有路径且未禁用。枢纽在 full=False 时按此位紧凑，
+        # 与前端 readUpstream 的 valid 判定用同一标准。否则某路「配置了但加载失败」
+        # （bundle 里是 None）会被跳过，后续媒体整体前移，端口类型与数据错位。
+        meta["mask"] = {}
+        bundle = [meta]
 
         for group in GROUPS:
             entries = _parse_entries(data.get(group), counts[group])
+            meta["mask"][group] = [bool(p) and not d for p, d in entries]
             for path, disabled in entries:
                 if disabled or not path:
                     bundle.append(None)
@@ -299,9 +305,13 @@ class JosiaMediaSwitchboard:
             },
         }
 
-    RETURN_TYPES = (("IMAGE",) * MAX_IMAGES
-                    + ("VIDEO",) * MAX_VIDEOS
-                    + ("AUDIO",) * MAX_AUDIOS)
+    # 输出端口的数量与类型是运行时按上游路数动态决定的：route() 把媒体按
+    # 图→视→音紧凑排列在 out 的前 N 位，N 随「图片/视频/音频路数」变化。
+    # 若静态声明 24×IMAGE + 6×VIDEO + 6×AUDIO，slot 9 起的实际视频/音频就会
+    # 被 ComfyUI 的类型系统按声明误判成 IMAGE（反馈：音频/视频口被识别为图）。
+    # 故后端统一声明 AnyType("*")，精确类型交给前端动态端口（addOutput 时
+    # 按 IMAGE/VIDEO/AUDIO 指定），两者不再冲突。
+    RETURN_TYPES = ("*",) * (MAX_IMAGES + MAX_VIDEOS + MAX_AUDIOS)
     RETURN_NAMES = (tuple(GROUP_TYPE["images"] + "_" + str(i + 1) for i in range(MAX_IMAGES))
                     + tuple(GROUP_TYPE["videos"] + "_" + str(i + 1) for i in range(MAX_VIDEOS))
                     + tuple(GROUP_TYPE["audios"] + "_" + str(i + 1) for i in range(MAX_AUDIOS)))
@@ -324,6 +334,7 @@ class JosiaMediaSwitchboard:
             "audios": min(MAX_AUDIOS, _as_int(meta.get("audios"), 0)),
         }
         media = list(bundle[1:])
+        mask = meta.get("mask") if isinstance(meta, dict) else None
         cursor = 0
         full = bool(端口常驻)
         for group in GROUPS:
@@ -332,6 +343,15 @@ class JosiaMediaSwitchboard:
             cursor += n
             if full:
                 out.extend(slot)
+                continue
+            # 只按「配置有效位」紧凑：配置的位即便加载失败(None)也保留一个端口，
+            # 与前端端口生成完全同标准，保证IMAGE/VIDEO/AUDIO 顺序与数据不错位。
+            gmask = None
+            if isinstance(mask, dict) and isinstance(mask.get(group), list):
+                gmask = mask[group]
+            if isinstance(gmask, list):
+                out.extend(x for i, x in enumerate(slot)
+                           if i < len(gmask) and gmask[i])
             else:
                 out.extend(x for x in slot if x is not None)
         total = MAX_IMAGES + MAX_VIDEOS + MAX_AUDIOS

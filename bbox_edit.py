@@ -39,8 +39,9 @@ bbox 是相对画布中心的像素边（与官方逐行同式的 floor/ceil + �
 🔴 官方布局 JSON **没有尺寸字段**，但 bbox 依赖画布宽高才能反算。所以本节点
 额外写入 canvas_size：下游出图节点只按已知键读取（MOSS 官方 / KJNodes 的
 _layout_to_boxes 都是 cap.get("items") 这类取值，额外键不影响），「布局导入」
-则据此还原坐标并把画布对齐到布局原本的分辨率。画布尺寸由「宽高比 / 百万
-像素 / 对齐倍数」三项算出，公式与官方 ResolutionSelector 一致。
+则据此还原坐标并把画布对齐到布局原本的分辨率。画布尺寸默认由「宽高比 / 百万
+像素 / 对齐倍数」三项算出（公式与官方 ResolutionSelector 一致）；「宽高比」选
+「自定义」时直接用「宽度 / 高度」。
 
 「边界框」输入端口（BOUNDING_BOXES，类型同官方 CreateBoundingBoxes 的 bboxes
 输出）用于反向灌数：接上游的框，编辑器为空时自动按画布尺寸归一化后落进编辑器。
@@ -74,6 +75,9 @@ PROMPT = "整体描述"
 ASPECT = "宽高比"
 MEGAPIXELS = "百万像素"
 MULTIPLE = "对齐倍数"
+WIDTH = "宽度"
+HEIGHT = "高度"
+CUSTOM_ASPECT = "自定义"
 STATE = "框数据"
 BBOX_INPUT = "边界框"
 
@@ -94,11 +98,13 @@ ASPECT_TABLE = {
     "16:9 横屏": (16, 9),
     "21:9 超宽屏": (21, 9),
 }
-ASPECT_CHOICES = list(ASPECT_TABLE)
+ASPECT_CHOICES = list(ASPECT_TABLE) + [CUSTOM_ASPECT]
 MULTIPLE_CHOICES = ["8", "16", "32", "64", "128"]
 DEFAULT_ASPECT = "1:1 正方形"
 DEFAULT_MP = 1.0
 DEFAULT_MULTIPLE = "16"
+DEFAULT_WIDTH = 1024
+DEFAULT_HEIGHT = 1024
 
 # 布局提示词里的画布尺寸字段（本节点自带的元数据）。官方 MOSS 布局 JSON 不含尺寸，
 # 而 bbox 是相对画布中心的像素边 —— 不带尺寸就无从反算，「布局导入」会把框放歪。
@@ -605,12 +611,21 @@ def render_preview(regions: list, width: int, height: int, bg=None):
     return torch.from_numpy(arr).unsqueeze(0)
 
 
-def resolve_dims(aspect, megapixels, multiple) -> tuple[int, int]:
-    """三项 ⇒ 画布像素尺寸 (w, h)。公式与官方 ResolutionSelector 一致。
+def resolve_dims(aspect, megapixels, multiple, width=None, height=None) -> tuple[int, int]:
+    """画布像素尺寸 (w, h)。自定义模式直接用宽度/高度，其余三项算。
 
+    「宽高比」选「自定义」时，宽度/高度即最终画布尺寸（取值钳到 MIN/MAX_DIM），
+    不再过百万像素与对齐倍数；其余档位公式与官方 ResolutionSelector 一致。
     🔴 round 口径必须与前端 pyRound 严格一致：Python round 在 .5 取偶，
     JS Math.round 在 .5 向上，差一格倍数就是几十像素的画布偏差。
     """
+    if str(aspect) == CUSTOM_ASPECT:
+        try:
+            w = int(width) if width is not None else DEFAULT_WIDTH
+            h = int(height) if height is not None else DEFAULT_HEIGHT
+        except (TypeError, ValueError):
+            w, h = DEFAULT_WIDTH, DEFAULT_HEIGHT
+        return (max(MIN_DIM, min(MAX_DIM, w)), max(MIN_DIM, min(MAX_DIM, h)))
     wr, hr = ASPECT_TABLE.get(str(aspect), ASPECT_TABLE[DEFAULT_ASPECT])
     try:
         mp = float(megapixels)
@@ -646,12 +661,14 @@ class JosiaBBoxEdit:
                                "例如：清晨的森林里一只鹿站在溪边。\n"
                                "留空时「提示词」端口只汇总各框的描述。",
                 }),
-                # 画布分辨率三项：与官方 ResolutionSelector 同口径，尺寸由这三项算出，
-                # 不用手填宽高。只在**没有图像来源、也没导入带尺寸的布局**时生效；
-                # 有图像 / 有布局时前端灰化，画布按图像或布局的尺寸走。
+                # 画布尺寸控件：默认按宽高比 + 百万像素 + 对齐倍数算（官方
+                # ResolutionSelector 同口径）；「宽高比」选「自定义」时改用下方的
+                # 宽度 / 高度直接指定。前端按宽高比切换两组控件的显示，后端按值选用。
+                # 只在**没有图像来源、也没导入带尺寸的布局**时生效；有图像 / 有布局
+                # 时前端灰化，画布按图像或布局的尺寸走。
                 ASPECT: (ASPECT_CHOICES, {
                     "default": DEFAULT_ASPECT,
-                    "tooltip": "画布宽高比。配合「百万像素」决定画布大小，再按「对齐倍数」取整。",
+                    "tooltip": "画布宽高比。选「自定义」后，下方「百万像素 / 对齐倍数」换成「宽度 / 高度」。",
                 }),
                 MEGAPIXELS: ("FLOAT", {
                     "default": DEFAULT_MP, "min": 0.1, "max": 16.0, "step": 0.1,
@@ -660,6 +677,14 @@ class JosiaBBoxEdit:
                 MULTIPLE: (MULTIPLE_CHOICES, {
                     "default": DEFAULT_MULTIPLE,
                     "tooltip": "把算出的宽高对齐到该倍数的整数倍（VAE / patch 常用 8 或 16）。",
+                }),
+                WIDTH: ("INT", {
+                    "default": DEFAULT_WIDTH, "min": MIN_DIM, "max": MAX_DIM, "step": 8,
+                    "tooltip": "自定义模式下的画布宽度（像素）。仅在「宽高比」选「自定义」时生效。",
+                }),
+                HEIGHT: ("INT", {
+                    "default": DEFAULT_HEIGHT, "min": MIN_DIM, "max": MAX_DIM, "step": 8,
+                    "tooltip": "自定义模式下的画布高度（像素）。仅在「宽高比」选「自定义」时生效。",
                 }),
                 # 前端把框数据写成 JSON 存这里。隐藏控件，但仍然是执行必需项，
                 # 这样每次执行都会把当前编辑结果带进后端，不需要额外缓存机制。
@@ -711,8 +736,8 @@ class JosiaBBoxEdit:
     CATEGORY = NODE_CATEGORY
 
     def run(self, 整体描述="", 宽高比=DEFAULT_ASPECT, 百万像素=DEFAULT_MP,
-            对齐倍数=DEFAULT_MULTIPLE, 框数据="[]",
-            image=IMAGE_PLACEHOLDER, 底图=None, 边界框=None, 布局导入=""):
+            对齐倍数=DEFAULT_MULTIPLE, 宽度=DEFAULT_WIDTH, 高度=DEFAULT_HEIGHT,
+            框数据="[]", image=IMAGE_PLACEHOLDER, 底图=None, 边界框=None, 布局导入=""):
         # 尺寸来源优先级：底图（实际图像）> 布局导入自带的尺寸 > 三项算出的分辨率。
         # 有底图时预览与像素输出一律跟随实际图像；没有底图而布局带 canvas_size 时，
         # 画布改为布局原本的分辨率，这样导入的框位与当初画它们时完全一致。
@@ -722,7 +747,7 @@ class JosiaBBoxEdit:
         if bg is not None:
             width, height = bg.size
         else:
-            width, height = resolve_dims(宽高比, 百万像素, 对齐倍数)
+            width, height = resolve_dims(宽高比, 百万像素, 对齐倍数, 宽度, 高度)
         regions = parse_regions(框数据)
 
         # 「边界框」端口灌数：仅当编辑器为空（没有手画的框）时按画布尺寸归一化落进

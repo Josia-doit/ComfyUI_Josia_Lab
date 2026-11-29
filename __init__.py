@@ -18,12 +18,17 @@ from .media_hub import (
     JosiaMediaHub,
     JosiaMediaSwitchboard,
 )
-
+from .preview_all import (
+    NODE_TYPE as PREVIEW_NODE_TYPE,
+    NODE_DISPLAY_NAME as PREVIEW_NODE_DISPLAY_NAME,
+    JosiaPreviewAll,
+)
 NODE_CLASS_MAPPINGS = {
     NODE_CLASS: JosiaQwenAccel,
     BBOX_NODE_CLASS: JosiaBBoxEdit,
     HUB_NODE_CLASS: JosiaMediaHub,
     SWITCH_NODE_CLASS: JosiaMediaSwitchboard,
+    PREVIEW_NODE_TYPE: JosiaPreviewAll,
 }
 
 NODE_DISPLAY_NAME_MAPPINGS = {
@@ -31,6 +36,7 @@ NODE_DISPLAY_NAME_MAPPINGS = {
     BBOX_NODE_CLASS: BBOX_NODE_DISPLAY_NAME,
     HUB_NODE_CLASS: HUB_NODE_DISPLAY_NAME,
     SWITCH_NODE_CLASS: SWITCH_NODE_DISPLAY_NAME,
+    PREVIEW_NODE_TYPE: PREVIEW_NODE_DISPLAY_NAME,
 }
 
 # 归入节点库的「COMFY 节点」分区：前端按 ESSENTIALS_CATEGORY
@@ -52,4 +58,5 @@ __all__ = [
     BBOX_NODE_CLASS,
     HUB_NODE_CLASS,
     SWITCH_NODE_CLASS,
+    PREVIEW_NODE_TYPE,
 ]

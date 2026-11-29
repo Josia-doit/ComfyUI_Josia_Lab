@@ -6,7 +6,7 @@
  * 这里用「节点内嵌 DOM + 原生 canvas」自己实现，经典模式下完全可控。
  *
  * 节点布局（自上而下）：
- *   整体描述（多行提示词） / 宽高比 / 百万像素 / 对齐倍数 / 选择图像（combo） ← 标准控件
+ *   整体描述（多行提示词） / 宽高比 / （百万像素 + 对齐倍数 或 宽度 + 高度）/ 选择图像 ← 标准控件
  *   内嵌编辑器（一个 DOM widget）：
  *     [状态行 + ＋/🗑/清空] → 画布（有图＝变暗的图，无图＝网格）
  *     → 胶囊开关（物体|文字）→ 文字 / 描述 / 位置 → 框列表
@@ -18,7 +18,8 @@
  * 画布尺寸来源（优先级由高到低）：
  *   ① 有图像 ⇒ 按实际图像尺寸走，三项灰化
  *   ② 「布局导入」接入的布局自带 canvas_size ⇒ 执行后画布对齐到该尺寸，三项灰化
- *   ③ 都没有 ⇒ 宽高比 + 百万像素 + 对齐倍数算分辨率（官方 ResolutionSelector 同款公式）
+ *   ③ 都没有 ⇒ 宽高比 + 百万像素 + 对齐倍数算分辨率（官方 ResolutionSelector 同款公式）；
+ *              「宽高比」选「自定义」时改用宽度 + 高度直接指定
  * 「提示词」输出带 canvas_size，布局导回本节点时框坐标按原尺寸反算，不会再错位。
  *
  * 数据流：编辑框 → 序列化成 JSON → 写进隐藏的「框数据」控件 → 后端解析。
@@ -39,6 +40,9 @@ const NODE_CLASS = "JosiaBBoxEdit";
 const W_ASPECT = "宽高比";
 const W_MP = "百万像素";
 const W_MULT = "对齐倍数";
+const W_WIDTH = "宽度";
+const W_HEIGHT = "高度";
+const CUSTOM_ASPECT = "自定义";
 const W_STATE = "框数据";
 const W_PROMPT = "整体描述";
 const W_IMAGE = "image";
@@ -46,9 +50,9 @@ const PORT_BG = "底图";
 const PORT_LAYOUT = "布局导入";
 const IMAGE_PLACEHOLDER = "🖼️请选择或上传图像…";
 
-/* 分辨率三项：ASPECT_TABLE 与后端 ASPECT_TABLE 逐项一致。
- * 公式照官方 ResolutionSelector；pyRound 复刻 Python round 的 .5 取偶，
- * 避免前后端在 .5 边界差一个对齐倍数。 */
+/* 分辨率三项：ASPECT_TABLE 与后端 ASPECT_TABLE 逐项一致（「自定义」不在表内，
+ * 走宽度/高度直填分支）。公式照官方 ResolutionSelector；pyRound 复刻 Python
+ * round 的 .5 取偶，避免前后端在 .5 边界差一个对齐倍数。 */
 const ASPECT_TABLE = {
   "1:1 正方形": [1, 1], "2:3 竖屏": [2, 3], "3:2 横屏": [3, 2],
   "3:4 竖屏": [3, 4], "4:3 横屏": [4, 3], "9:16 竖屏": [9, 16],
@@ -57,6 +61,8 @@ const ASPECT_TABLE = {
 const DEFAULT_ASPECT = "1:1 正方形";
 const DEFAULT_MP = 1.0;
 const DEFAULT_MULT = "16";
+const DEFAULT_WIDTH = 1024;
+const DEFAULT_HEIGHT = 1024;
 
 /* ============================ 尺寸常量 / 样式 ============================ */
 const ROW_H = 22;              // 本包 22px 控件规范
@@ -1140,6 +1146,8 @@ function domContentH() {
   function poll() {
     if (gripDragging) return;   // 列表拖拽排序进行中：不动列表 DOM，避免打断拖拽
     suppressNativePreview();
+    // 宽高比可能因 configure / 撤销直接回填而没走控件回调，每帧轻比对一次（命中即零开销）
+    syncResolutionMode(node);
     const up = upstreamImageEl(node);
     const v = getWidget(node, W_IMAGE)?.value;
     if (up !== lastUp || v !== lastComboVal) {
@@ -1173,13 +1181,15 @@ function domContentH() {
   const ro = new ResizeObserver(() => { fit(); draw(); });
   ro.observe(stage);
 
-  // 分辨率三项任一变化 ⇒ 无图模式下的画布网格要跟着变
-  for (const nm of [W_ASPECT, W_MP, W_MULT]) {
+  // 尺寸控件任一变化 ⇒ 无图模式下的画布网格要跟着变；
+  // 宽高比变化时同步切换「百万像素 / 对齐倍数」↔「宽度 / 高度」的显示。
+  for (const nm of [W_ASPECT, W_MP, W_MULT, W_WIDTH, W_HEIGHT]) {
     const w = getWidget(node, nm);
     if (!w) continue;
     const prev = w.callback;
     w.callback = function (v) {
       const r = prev ? prev.call(this, v) : v;
+      try { syncResolutionMode(node); } catch (e) { /* 忽略 */ }
       if (!img) commit();
       return r;
     };
@@ -1200,6 +1210,7 @@ function domContentH() {
   fit();
   syncProps();
   syncStatus();
+  syncResolutionMode(node, true);
   syncGrays(node);
   poll();
 
@@ -1210,7 +1221,7 @@ function domContentH() {
     getDims: () => curDims(),
     // 🔴 灰化状态必须跟着一起刷：断线 / 执行走的都是 refresh，
     //    只挂在 commit 里的话「断开布局端口」后三项会一直灰着，直到用户去动一下画布。
-    refresh: () => { poll(); fit(); syncProps(); syncStatus(); syncGrays(node); draw(); },
+    refresh: () => { poll(); fit(); syncProps(); syncStatus(); syncResolutionMode(node, true); syncGrays(node); draw(); },
     // 🔴 reload ＝ 从隐藏控件重新读框数据并整体替换 regions。
     //    buildEditor 里的 loadRegions 只发生在节点**建成那一刻**——那时 configure
     //    还没回填控件值，读到的是默认 "[]"。撤销 / 刷新 / loadGraphData 后控件值
@@ -1335,10 +1346,19 @@ function pyRound(x) {
   return (f % 2 === 0) ? f : f + 1;
 }
 
-/* 三项 ⇒ 画布尺寸 [w,h]：与后端 resolve_dims / 官方 ResolutionSelector 同式。
- * 控件缺失 / 值异常一律回落到默认档，绝不因为一个坏值让画布尺寸变 NaN。 */
+/* 控件 ⇒ 画布尺寸 [w,h]：与后端 resolve_dims / 官方 ResolutionSelector 同式。
+ * 「自定义」直接取宽度/高度；其余按三项算。控件缺失 / 值异常一律回落默认档，
+ * 绝不因为一个坏值让画布尺寸变 NaN。 */
 function resolveDims(node) {
   const key = String(getWidget(node, W_ASPECT)?.value ?? DEFAULT_ASPECT);
+  if (key === CUSTOM_ASPECT) {
+    let cw = Number(getWidget(node, W_WIDTH)?.value);
+    let ch = Number(getWidget(node, W_HEIGHT)?.value);
+    if (!Number.isFinite(cw) || cw <= 0) cw = DEFAULT_WIDTH;
+    if (!Number.isFinite(ch) || ch <= 0) ch = DEFAULT_HEIGHT;
+    return [Math.max(64, Math.min(16384, Math.round(cw))),
+            Math.max(64, Math.min(16384, Math.round(ch)))];
+  }
   const ratio = ASPECT_TABLE[key] || ASPECT_TABLE[DEFAULT_ASPECT];
   let mp = Number(getWidget(node, W_MP)?.value);
   if (!Number.isFinite(mp) || mp <= 0) mp = DEFAULT_MP;
@@ -1411,7 +1431,7 @@ function hideStateWidget(node) {
 
 /** 旧工作流（手填宽高的版本）控件序列是
  *  [整体描述, 画布宽度, 画布高度, 框数据, image]（5 项）；
- *  现在是 [整体描述, 宽高比, 百万像素, 对齐倍数, 框数据, image]（6 项）。
+ *  现在是 [整体描述, 宽高比, 百万像素, 对齐倍数, 宽度, 高度, 框数据, image]（8 项）。
  *  litegraph 按数组下标回填，旧值会整体错位，尤其「框数据」被图像占位符覆盖
  *  ⇒ 画好的框全丢。这里按旧形态特征识别，把框数据与图像放回正确位置。
  *  新工作流的下标 1 是比例字符串（不是数字），不会误判。 */
@@ -1428,6 +1448,8 @@ function migrateLegacyWidgets(node, info) {
   set(W_ASPECT, DEFAULT_ASPECT);
   set(W_MP, DEFAULT_MP);
   set(W_MULT, DEFAULT_MULT);
+  set(W_WIDTH, DEFAULT_WIDTH);
+  set(W_HEIGHT, DEFAULT_HEIGHT);
   set(W_STATE, vals[3]);
   if (typeof vals[4] === "string") set(W_IMAGE, vals[4]);
   // buildEditor 的首次 loadRegions 不传 info，只读 properties / 控件值 ⇒ 必须双写
@@ -1435,10 +1457,35 @@ function migrateLegacyWidgets(node, info) {
   return true;
 }
 
-/** 分辨率三项与图像下拉的灰化：
+/** 宽高比选「自定义」时切换两组尺寸控件的显示：
+ *  自定义 ⇒ 百万像素 / 对齐倍数隐藏、宽度 / 高度显示；其余档反之。
+ *  隐藏控件仍会序列化给后端（与「框数据」一致），后端按宽高比值选用。
+ *  DOM widget 同时写 element / inputEl 的 display，保证切换即时生效。 */
+const _jbeModeCache = new WeakMap();
+function syncResolutionMode(node, force = false) {
+  const key = String(getWidget(node, W_ASPECT)?.value ?? DEFAULT_ASPECT);
+  const custom = key === CUSTOM_ASPECT;
+  const prev = _jbeModeCache.get(node);
+  if (!force && prev === custom) return custom;
+  _jbeModeCache.set(node, custom);
+  const apply = (nm, hidden) => {
+    const w = getWidget(node, nm);
+    if (!w) return;
+    w.hidden = hidden;
+    if (w.inputEl) w.inputEl.style.display = hidden ? "none" : "";
+    if (w.element) w.element.style.display = hidden ? "none" : "";
+  };
+  apply(W_MP, custom);
+  apply(W_MULT, custom);
+  apply(W_WIDTH, !custom);
+  apply(W_HEIGHT, !custom);
+  return custom;
+}
+
+/** 尺寸控件与图像下拉的灰化：
  *  · 「底图」端口接线 ⇒ 图像下拉灰化（端口优先）
- *  · 有任何图像来源（接线或下拉选中）⇒ 三项灰化（画布按图像尺寸走）
- *  · 「布局导入」接线且已拿到布局尺寸 ⇒ 三项灰化（画布按布局尺寸走） */
+ *  · 有任何图像来源（接线或下拉选中）⇒ 尺寸控件灰化（画布按图像尺寸走）
+ *  · 「布局导入」接线且已拿到布局尺寸 ⇒ 尺寸控件灰化（画布按布局尺寸走） */
 function syncGrays(node) {
   const wired = (node.inputs || []).some((i) => i && i.name === PORT_BG && i.link != null);
   const combo = getWidget(node, W_IMAGE);
@@ -1446,7 +1493,7 @@ function syncGrays(node) {
   const uploaded = !!uploadViewURL(combo?.value);
   const byLayout = (node.inputs || []).some(
     (i) => i && i.name === PORT_LAYOUT && i.link != null) && !!node._jbeLayoutDims;
-  for (const nm of [W_ASPECT, W_MP, W_MULT]) {
+  for (const nm of [W_ASPECT, W_MP, W_MULT, W_WIDTH, W_HEIGHT]) {
     const w = getWidget(node, nm);
     if (w) w.disabled = wired || uploaded || byLayout;
   }
