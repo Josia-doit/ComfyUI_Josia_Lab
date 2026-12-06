@@ -13,9 +13,19 @@ JosiaNodes 的**实验包**：临时节点与未定稿功能的独立试验田�
 ComfyUI/custom_nodes/ComfyUI_Josia_Lab/
 ```
 
+## 📑 节点目录
+
+1. [QwenImage2.1加速LoRA适配器（JosiaQwenAccel）](#qwenimage21加速lora适配器josiaqwenaccel)
+2. [Josia媒体中枢（JosiaMediaHub）](#josia媒体中枢josiamediahub--多路图片--视频--音频统一加载)
+3. [Josia媒体枢纽（JosiaMediaSwitchboard）](#josia媒体枢纽josiamediaswitchboard--把媒体总线拆成独立端口)
+4. [Josia框选编辑（JosiaBBoxEdit）](#josia框选编辑josiabboxedit--经典模式的边界框编辑器)
+5. [Josia预览万物（JosiaPreviewAll）](#josia预览万物josiapreviewall--任意数据类型的通用预览)
+
+> 目录顺序与 ComfyUI 节点库中「⚡️Josia实验区」分类的注册顺序一致。
+
 ## 当前节点
 
-### JosiaQwenAccel · QwenImage2.1 加速 LoRA 适配器
+### QwenImage2.1加速LoRA适配器（JosiaQwenAccel）
 
 给 Qwen-Image 2.1 的两个官方加速 LoRA 做适配：选好文件与类型，加载方式、采样器、sigma 都由节点内部
 按类型决定，不需要手工配置。
@@ -66,7 +76,7 @@ ComfyUI/custom_nodes/ComfyUI_Josia_Lab/
 - 用哪个类型就接哪个 LoRA；文件与类型的对应关系由你决定，节点不会替你换文件。
 - 内置 sigma 已经与该类型绑定，不要从别处接 sigma 进去 —— 缺文件、不配套时节点会直接点名报错。
 
-### Josia媒体中枢 · 多路图片 / 视频 / 音频统一加载
+### Josia媒体中枢（JosiaMediaHub） · 多路图片 / 视频 / 音频统一加载
 
 一个节点管住一整个媒体库：图片、视频、音频按路数铺在面板里，点一下或拖进来就能上传，
 缩略图、视频首帧、音频波形直接预览；最后只吐出一根「媒体总线」，不占一大排输出口。
@@ -93,7 +103,7 @@ ComfyUI/custom_nodes/ComfyUI_Josia_Lab/
 媒体本身不会硬塞进输出口，超过 100MB 的视频也能上传（走流式上传，不受普通上传的大小限制）。
 想把它拆成能直接连线的图像/视频/音频端口，接下面的「媒体枢纽」。
 
-### Josia媒体枢纽 · 把媒体总线拆成独立端口
+### Josia媒体枢纽（JosiaMediaSwitchboard） · 把媒体总线拆成独立端口
 
 媒体总线只有一根线，大多数下游节点认的却是标准 IMAGE / VIDEO / AUDIO 口。
 枢纽就是这块接线板：输入一根媒体总线，按需要展开成一排独立端口。
@@ -111,7 +121,7 @@ ComfyUI/custom_nodes/ComfyUI_Josia_Lab/
 
 **典型接法**：媒体中枢 → 媒体枢纽 → 各路 IMAGE / VIDEO / AUDIO 分别接下游出图、视频处理或音频节点。
 
-### Josia框选编辑 · 经典模式的边界框编辑器
+### Josia框选编辑（JosiaBBoxEdit） · 经典模式的边界框编辑器
 
 分类：`⚡️Josia实验区`
 
@@ -161,7 +171,7 @@ ComfyUI/custom_nodes/ComfyUI_Josia_Lab/
 - **版面/海报打稿**：用「边界框」读出像素坐标，接分批裁切 + 分别出图 + 拼合的流水线。
 - **框复用**：把 `边界框` 接回官方「创建边界框」的 bboxes 输入改一版（官方能认），或把 `提示词` 存盘当模板、需要时用「布局导入」端口还原 —— 存盘时连画布尺寸一起记下，还原时会自动对齐，不用再接分辨率节点。
 
-### Josia预览万物 · 任意数据类型的通用预览
+### Josia预览万物（JosiaPreviewAll） · 任意数据类型的通用预览
 
 一根万能输入口，什么数据都能接：文字、数字、列表、元数据字典，以及图像、视频、音频。
 节点会按收到的数据自动切换预览界面，不必为每种类型各接一个预览节点。
