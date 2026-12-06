@@ -13,6 +13,35 @@ JosiaNodes 的**实验包**：临时节点与未定稿功能的独立试验田�
 ComfyUI/custom_nodes/ComfyUI_Josia_Lab/
 ```
 
+## 📂 完整文件结构
+```
+ComfyUI_Josia_Lab/
+├── __init__.py                    # 节点总注册、显示名映射、前端目录挂载（WEB_DIRECTORY）
+├── qwen_accel.py                  # Qwen-Image 2.1 加速 LoRA 适配器节点（LoRA 选择 / 采样器 / sigma 内置）
+├── media_hub.py                   # 媒体中枢 + 媒体枢纽后端（图 / 视 / 音统一总线、动态端口、上传路由）
+├── bbox_edit.py                   # 框选编辑节点后端（经典模式边界框编辑器，输出官方同款三种数据格式）
+├── preview_all.py                 # 预览万物节点后端（任意类型接收 / 转临时预览资源 / 数据原样透传）
+├── pyproject.toml                 # 包元数据与 ComfyUI 注册表发布配置（版本号 / 描述 / 节点包 ID）
+├── LICENSE                        # 开源许可证
+├── CHANGELOG.md                   # 版本更新记录
+├── README.md                      # 本说明文档
+├── icon.png                       # 节点包图标（Manager / 注册表展示用）
+├── .gitignore                     # Git 忽略规则（开发用，用户无需修改）
+├── .github/
+│   └── workflows/
+│       └── publish_action.yml     # 自动发布工作流（推 v* 标签时触发，用户无需修改）
+│
+└── web/
+    └── js/
+        ├── qwen_accel.js          # 加速适配器前端（LoRA 下拉解锁 / 官方 Turbo 哨兵 / 类型联动）
+        ├── media_hub.js           # 媒体中枢前端（内嵌资产面板 / 上传 / 缩略图 / 单路绕过 / 总线配色）
+        ├── media_switchboard.js   # 媒体枢纽前端（总线拆动态端口 / 端口常驻开关 / 上游变化探测）
+        ├── bbox_edit.js           # 框选编辑前端（内嵌画布编辑器 / 布局提示词 / 画布尺寸自适应）
+        └── preview_all.js         # 预览万物前端（类型自适应预览 / 文本复制 / 媒体宫格 / 检查信息窗）
+```
+
+---
+
 ## 📑 节点目录
 
 1. [QwenImage2.1加速LoRA适配器（JosiaQwenAccel）](#qwenimage21加速lora适配器josiaqwenaccel)
