@@ -79,11 +79,13 @@ function matchFile(files, want) {
 
 /**
  * 保存下来的文件名已经不在列表里了（换机器、清过 loras、文件被改名）时的兜底：
- * 给一个最可能用得上的候选（列表第一项，QwenImage2.1/ 子目录排最前），
+ * 给一个最可能用得上的候选（第一个真实 LoRA，QwenImage2.1/ 子目录排最前），
  * 由用户自己确认换到哪一个 —— 不偷偷退回别的文件，也不伪装成「未找到」。
+ * 哨兵虽然也在列表里且排第一，但不能拿它兜底：选它等于又回到官方模式，
+ * 用户刚切好的类型会被后端的哨兵判断顶掉。
  */
 function fallbackFile(files) {
-  return files[0] ?? "";
+  return files.find((f) => f !== TURBO_SENTINEL) ?? files[0] ?? "";
 }
 
 /** 文件名反推类型，和后端 guess_kind 同一套规则。 */
@@ -145,8 +147,9 @@ function sync(node, source = "init") {
 
   let file = String(fileW?.value ?? "");
 
-  // 0) 选了「用官方 Turbo 模型」哨兵项 → 类型也强制切到官方 Turbo（双向联动的一半）
-  if (file === TURBO_SENTINEL) {
+  // 0) 用户主动在「选择LoRA」里选了哨兵项 → 类型也切到官方 Turbo（双向联动的一半）。
+  //    主动切类型时这一步必须让路，否则刚选好的类型会被重新按旧文件顶回官方 Turbo。
+  if (source !== "kind" && file === TURBO_SENTINEL) {
     setValue(node, kindW, KINDS.official_turbo.label);
   }
 
@@ -154,13 +157,20 @@ function sync(node, source = "init") {
   let kind = kindKey(kindW?.value);
   setValue(node, kindW, KINDS[kind].label);
 
-  // 2) 官方 Turbo 模式：不挂 LoRA，文件框锁到哨兵项、采样器收敛 euler，跳过选文件那套
+  // 2) 官方 Turbo 模式：用户没主动换文件时，文件停在哨兵项、采样器收敛 euler。
+  //    用户主动把文件换成具体 LoRA = 要退出官方模式：类型跟着这个文件走（认不出就 Viggle），
+  //    再往下走一遍正常联动。少了这个出口，两个下拉会互相把对方锁在官方 Turbo。
   if (kind === "official_turbo") {
-    setValue(node, fileW, TURBO_SENTINEL);
-    const allowed = SAMPLER_BY_KIND.official_turbo;
-    if (!allowed.includes(samplerW?.value)) setValue(node, samplerW, "euler");
-    node.setDirtyCanvas?.(true, true);
-    return;
+    if (source === "file" && file && file !== TURBO_SENTINEL) {
+      kind = guessKind(file) || "viggle";
+      setValue(node, kindW, KINDS[kind].label);
+    } else {
+      setValue(node, fileW, TURBO_SENTINEL);
+      const allowed = SAMPLER_BY_KIND.official_turbo;
+      if (!allowed.includes(samplerW?.value)) setValue(node, samplerW, "euler");
+      node.setDirtyCanvas?.(true, true);
+      return;
+    }
   }
 
   // 3) 换文件时按文件名反推类型 —— 必须用当前这个文件名反推，
@@ -239,11 +249,12 @@ app.registerExtension({
       ]) {
         const w = findWidget(this, name);
         if (!w) continue;
+        // 闭包捕获节点实例：控件回调里的 this 是控件自己，currentNode 又只指向最后建的那个，
+        // 用它们兜底会在多节点画布上把联动打到别的节点。
+        const node = this;
         const orig = w.callback;
         w.callback = function (...args) {
-          // 这里 this 是控件本身不是节点，先从它身上反查，找不到退回 currentNode
-          const host = this && Array.isArray(this.widgets) ? this : null;
-          refresh(host ?? currentNode, source);
+          refresh(node, source);
           return orig ? orig.apply(this, args) : undefined;
         };
       }

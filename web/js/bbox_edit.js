@@ -1321,12 +1321,18 @@ function domContentH() {
 
   // 🔴 DOM 容器高度：min ＝ 内容最小高（列表伸缩时节点不被压塌），
   //    max ＝ 大值（节点被用户拖高后，画布区 flex 撑满、自动跟随节点尺寸自适应）。
-  const w = node.addDOMWidget("jbe_editor", "josia_bbox_edit", root, {
+  // ComfyUI 1.59.x：右侧属性面板把面板宽度写进共享 widget.width，画布 DOM widget 跟着被挤。
+  // 守卫吞掉面板写入，宽度恒回节点宽（与未选中时的官方行为一致）。
+  const guardDomW = (x) => {
+    try { Object.defineProperty(x, "width", { get: () => node.size[0], set() {}, configurable: true, enumerable: true }); } catch (e) {}
+    return x;
+  };
+  const w = guardDomW(node.addDOMWidget("jbe_editor", "josia_bbox_edit", root, {
     serialize: false,
     hideOnZoom: false,
     getMinHeight: domContentH,
     getMaxHeight: () => 6000,
-  });
+  }), node);
   node._jbeDom = w;
 
   return node._jbeEditor;

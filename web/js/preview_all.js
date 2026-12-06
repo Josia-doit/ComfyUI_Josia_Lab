@@ -23,6 +23,7 @@ const LABELS = {
     IMAGE: "图像", MASK: "遮罩", AUDIO: "音频", VIDEO: "视频", MODEL: "模型",
     CLIP: "CLIP", VAE: "VAE", STRING: "字符串", TEXT: "文本", CONDITIONING: "条件",
     LATENT: "Latent", INT: "整数", FLOAT: "浮点", BOOLEAN: "布尔", ANY: "Any",
+    SIGMAS: "Sigma 调度", SIGMA: "Sigma",
 };
 // 与「预览任意」一致的 lucide 双方块复制图标。
 const COPY_SVG = '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" '
@@ -363,7 +364,8 @@ async function copyBlock(button, text) {
     catch (e) { console.warn("[JosiaLab] 复制文本失败", e); }
 }
 
-/* 顶部"复制信息"：全部文本 + 每个媒体的文件名与完整 URL（受设置项控制）。 */
+/* 顶部"复制信息"：只复制关键数据 —— 原始文本 + 媒体文件名与完整 URL（受设置项控制），
+   不带节点名、类型头、分隔线、序号等任何注释。 */
 function buildInfoText(node) {
     const payload = node.properties?.[UI_KEY] || node._jpaPreview?.payload || {};
     const type = String(payload.type || "ANY").toUpperCase();
@@ -371,26 +373,23 @@ function buildInfoText(node) {
         ? payload.texts : [payload.text ?? ""];
     const hasMedia = ["images", "video", "audio"].some(
         (k) => (payload[k] || []).some((r) => r?.filename));
-    // 纯文本串/文本列表：只输出原始多行文本，不带类型头/序号等任何注释。
+    // 纯文本串/文本列表：原样输出，保留空行。
     if (!hasMedia && ["STRING", "TEXT"].includes(type)) {
         return texts.map((t) => String(t ?? "")).join("\n");
     }
-    // 其他接口（数值/布尔/媒体/对象信息）：保留简短注释以区分来源。
-    const label = LABELS[type] || type;
-    const lines = [`[Josia预览万物] 类型: ${label}`];
-    if (texts.some((t) => String(t ?? "").trim())) {
-        lines.push("── 信息 ──");
-        texts.forEach((t) => lines.push(String(t ?? "")));
+    // 其他接口：只输出文本与媒体数据本身，过滤占位空文本。
+    const lines = [];
+    for (const t of texts) {
+        const s = String(t ?? "");
+        if (s.trim()) lines.push(s);
     }
     const withUrl = settingOf(node, "jpa_copy_url") !== false;
-    for (const [key, name] of [["images", "图像/遮罩"], ["video", "视频"], ["audio", "音频"]]) {
-        const refs = payload[key] || [];
-        if (!refs.length) continue;
-        lines.push(`── ${name} (${refs.length}) ──`);
-        refs.forEach((r, i) => {
-            lines.push(`${i + 1}. ${r.filename || "(未知文件)"}`);
-            if (withUrl) lines.push(`   ${mediaUrl(r)}`);
-        });
+    for (const key of ["images", "video", "audio"]) {
+        for (const r of payload[key] || []) {
+            if (!r?.filename) continue;
+            lines.push(r.filename);
+            if (withUrl) lines.push(mediaUrl(r));
+        }
     }
     return lines.join("\n");
 }
@@ -780,12 +779,13 @@ function syncPorts(node, visited = new Set()) {
 }
 
 /* ==================== 设置面板 ==================== */
-function openSettings(node, anchor) {
+function openSettings(node, anchor, screenRect) {
     if (node._jpaSettingsPanel) { node._jpaSettingsPanel.close(); return; }
     // anchor 可为 DOM 元素（旧）或原生 check widget（新）；统一成一个矩形与开关方法。
+    // screenRect 来自点击事件的真实屏幕坐标，优先使用，彻底绕开画布坐标换算。
     const isDom = anchor instanceof HTMLElement;
-    const anchorRect = () => isDom
-        ? anchor.getBoundingClientRect() : checkAnchorRect(node, anchor);
+    const anchorRect = () => screenRect || (isDom
+        ? anchor.getBoundingClientRect() : checkAnchorRect(node, anchor));
     const setOpen = (on) => {
         if (isDom) anchor.classList.toggle("jpa-open", on);
         else node.setDirtyCanvas?.(true, false);
@@ -1234,7 +1234,17 @@ function createCheckWidget(node) {
         const gy = e.canvasY ?? app.canvas?.graph_mouse?.[1];
         if (gx == null || gy == null) return false;
         if (checkGearHit(nd, [gx, gy], true)) {
-            openSettings(nd, check);
+            // safeOffsetX/Y 是事件相对 canvas 元素的像素坐标，加上元素页面位置即精确屏幕坐标；
+            // 程序化调用（回归脚本）没有该字段时回退到几何换算。
+            const rect = app.canvas?.canvas?.getBoundingClientRect?.();
+            const sx = Number.isFinite(e.safeOffsetX) ? e.safeOffsetX + (rect?.left || 0)
+                : Number.isFinite(e.clientX) ? e.clientX : null;
+            const sy = Number.isFinite(e.safeOffsetY) ? e.safeOffsetY + (rect?.top || 0)
+                : Number.isFinite(e.clientY) ? e.clientY : null;
+            const screenRect = (sx != null && sy != null)
+                ? { left: sx - 10, top: sy - 10, right: sx + 10, bottom: sy + 10, width: 20, height: 20 }
+                : null;
+            openSettings(nd, check, screenRect);
             return true;   // 消费事件，避免触发按钮自身点击态
         }
         return false;
@@ -1243,7 +1253,7 @@ function createCheckWidget(node) {
     return check;
 }
 
-/* 齿轮按钮的图坐标 → 屏幕矩形，供设置面板定位。 */
+/* 齿轮按钮的图坐标 → 屏幕矩形，供设置面板定位（无点击事件时的兜底）。 */
 function checkAnchorRect(node, widget) {
     const canvas = app.canvas;
     const scale = canvas?.ds?.scale ?? 1;
@@ -1251,7 +1261,11 @@ function checkAnchorRect(node, widget) {
     const c = checkGearCenter(node);
     const gx = c ? c.x : node.pos[0] + (widget?._jpaWidth || node.size[0] || 386) - 22;
     const gy = c ? c.y : node.pos[1] + (widget?.y ?? 0) + (widget?.height ?? 26) / 2;
-    const sx = gx * scale + off[0], sy = gy * scale + off[1];
+    // LiteGraph: canvasX = clientX_rel / scale - offset ⇒ clientX_rel = (canvasX + offset) * scale。
+    // offset 是「图坐标」单位，必须先相加再乘缩放；再叠加 canvas 元素自身的页面偏移。
+    const rect = canvas?.canvas?.getBoundingClientRect?.();
+    const sx = (gx + off[0]) * scale + (rect?.left || 0);
+    const sy = (gy + off[1]) * scale + (rect?.top || 0);
     return { left: sx - 10, top: sy - 10, right: sx + 10, bottom: sy + 10, width: 20, height: 20 };
 }
 
@@ -1285,11 +1299,17 @@ function createPreview(node) {
     // 默认隐藏预览区：没有数据时不显示任何文本框 / 媒体。
     root.hidden = true;
 
-    const widget = node.addDOMWidget("jpa_preview", "jpa_view", root, {
+    // ComfyUI 1.59.x：右侧属性面板把面板宽度写进共享 widget.width，画布 DOM widget 跟着被挤。
+    // 守卫吞掉面板写入，宽度恒回节点宽（与未选中时的官方行为一致）。
+    const guardDomW = (x) => {
+      try { Object.defineProperty(x, "width", { get: () => node.size[0], set() {}, configurable: true, enumerable: true }); } catch (e) {}
+      return x;
+    };
+    const widget = guardDomW(node.addDOMWidget("jpa_preview", "jpa_view", root, {
         serialize: false, hideOnZoom: false, getMinHeight: () => 0,
         getMaxHeight: () => undefined,
         surfaces: { canvas: "shown", vueNode: "shown", panel: "never" },
-    });
+    }), node);
     if (widget?.visibility?.surfaces) {
         widget.visibility.surfaces.canvas = "shown";
         widget.visibility.surfaces.panel = "never";

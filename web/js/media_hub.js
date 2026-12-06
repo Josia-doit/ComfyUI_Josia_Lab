@@ -642,14 +642,20 @@ async function initNode(node) {
     return Math.max(node.size[0] || 0, MIN_W) + "|" + cols + "|"
       + c.images + "," + c.videos + "," + c.audios;
   }
-  const domWidget = node.addDOMWidget("media_panel", "jmeh_panel", root, {
+  // ComfyUI 1.59.x：右侧属性面板把面板宽度写进共享 widget.width，画布 DOM widget 跟着被挤。
+  // 守卫吞掉面板写入，宽度恒回节点宽（与未选中时的官方行为一致）。
+  const guardDomW = (x) => {
+    try { Object.defineProperty(x, "width", { get: () => node.size[0], set() {}, configurable: true, enumerable: true }); } catch (e) {}
+    return x;
+  };
+  const domWidget = guardDomW(node.addDOMWidget("media_panel", "jmeh_panel", root, {
     serialize: false,
     hideOnZoom: false,
     getMinHeight: () => 0,
     // 上限钳到「内容高 + 2×margin」：新版 Vue 画布拿到 computedHeight 后会
     // 再扣掉上下各 margin(默认 10) 才是 DOM 容器真实高度，不补这 20px 会裁掉卡片。
     getMaxHeight: () => layoutMaxH,
-  });
+  }), node);
   node._jmehDom = domWidget;
   const DOM_MARGIN = domWidget.margin ?? 10;
   // 外壳固定结构高（标题栏+端口区+隐藏控件占位，实测 46）+ Vue 扣除的上下 margin。

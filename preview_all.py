@@ -57,6 +57,7 @@ KIND_LABELS = {
     "VAE": "VAE 模型", "LATENT": "Latent 潜变量", "MODEL": "模型",
     "CLIP": "CLIP 文本编码器", "CONDITIONING": "条件", "CONTROL_NET": "ControlNet",
     "TEXT_ENCODER": "文本编码器", "UPSCALER": "放大模型", "GLIGEN": "GLIGEN",
+    "SIGMAS": "Sigma 调度", "SIGMA": "Sigma",
 }
 
 # dtype 文本里的 torch. 前缀统一去掉，读起来更清爽。
@@ -255,6 +256,29 @@ def object_info_lines(value, kind):
                 lines.append(f"第 {index + 1} 组: {keys}")
         if len(value) > 3:
             lines.append(f"… 其余 {len(value) - 3} 组")
+
+    elif kind in ("SIGMAS", "SIGMA"):
+        # SIGMAS 是一维浮点张量（采样噪声调度）：列出真实数值，不再只报类名。
+        if torch.is_tensor(value):
+            flat = value.detach().to(device="cpu", dtype=torch.float32).reshape(-1)
+            count = flat.numel()
+        elif isinstance(value, (list, tuple)):
+            flat, count = value, len(value)
+        else:
+            flat, count = (), 0
+        head = f"{KIND_LABELS[kind]} · {count} 级"
+        if torch.is_tensor(value):
+            head += f" · {dtype_text(value.dtype)}"
+        lines.append(head)
+        shown = min(count, 80)
+        try:
+            vals = [float(x) for x in flat[:shown]]
+        except Exception:
+            vals = []
+        for i in range(0, len(vals), 8):
+            lines.append("  " + "  ".join(f"{v:.6g}" for v in vals[i:i + 8]))
+        if count > shown:
+            lines.append(f"… 其余 {count - shown} 级")
 
     else:
         lines.append(f"{KIND_LABELS.get(kind, kind or '未知')} · {class_name(value)}")
